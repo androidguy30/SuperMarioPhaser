@@ -7,6 +7,14 @@ const TILE = 32;
 const LEVEL_H = 15;
 const LEVEL_W = 220;
 
+// ───────── device detection ─────────
+
+function isTouchDevice() {
+    return ('ontouchstart' in window) ||
+           (navigator.maxTouchPoints > 0) ||
+           (navigator.msMaxTouchPoints > 0);
+}
+
 // ───────── pixel-art drawing helpers ─────────
 
 function px(ctx, data, palette) {
@@ -275,6 +283,36 @@ function makeTextures(scene) {
     cac.beginPath(); cac.arc(32,40,10,Math.PI,0); cac.fill();
     cac.fillRect(28,22,8,8);
     ca.refresh();
+
+    // ── touch button textures ──
+    const btnSize = 56;
+
+    // left arrow button
+    const lb = scene.textures.createCanvas('btn-left', btnSize, btnSize);
+    const lbc = lb.context;
+    lbc.fillStyle = 'rgba(255,255,255,0.25)';
+    lbc.beginPath(); lbc.arc(btnSize/2,btnSize/2,btnSize/2-2,0,Math.PI*2); lbc.fill();
+    lbc.fillStyle = '#FFF';
+    lbc.beginPath(); lbc.moveTo(36,12); lbc.lineTo(16,28); lbc.lineTo(36,44); lbc.closePath(); lbc.fill();
+    lb.refresh();
+
+    // right arrow button
+    const rb = scene.textures.createCanvas('btn-right', btnSize, btnSize);
+    const rbc = rb.context;
+    rbc.fillStyle = 'rgba(255,255,255,0.25)';
+    rbc.beginPath(); rbc.arc(btnSize/2,btnSize/2,btnSize/2-2,0,Math.PI*2); rbc.fill();
+    rbc.fillStyle = '#FFF';
+    rbc.beginPath(); rbc.moveTo(20,12); rbc.lineTo(40,28); rbc.lineTo(20,44); rbc.closePath(); rbc.fill();
+    rb.refresh();
+
+    // jump button (A)
+    const jb = scene.textures.createCanvas('btn-jump', 72, 72);
+    const jbc = jb.context;
+    jbc.fillStyle = 'rgba(255,80,80,0.3)';
+    jbc.beginPath(); jbc.arc(36,36,34,0,Math.PI*2); jbc.fill();
+    jbc.fillStyle = '#FFF'; jbc.font = 'bold 28px monospace'; jbc.textAlign = 'center'; jbc.textBaseline = 'middle';
+    jbc.fillText('A', 36, 36);
+    jb.refresh();
 }
 
 // ───────── Boot Scene ─────────
@@ -294,6 +332,7 @@ class TitleScene extends Phaser.Scene {
     create() {
         this.cameras.main.setBackgroundColor('#6B8CFF');
         const cx = this.scale.width / 2;
+        const touch = isTouchDevice();
 
         this.add.text(cx, 100, 'SUPER MARIO', {
             fontFamily: 'monospace', fontSize: '48px', color: '#FFF',
@@ -307,17 +346,24 @@ class TitleScene extends Phaser.Scene {
         // Show Mario sprite
         this.add.image(cx, 250, 'mario-stand').setScale(6);
 
-        const blink = this.add.text(cx, 360, 'PRESS ANY KEY TO START', {
+        const startText = touch ? 'TAP TO START' : 'PRESS ANY KEY TO START';
+        const blink = this.add.text(cx, 360, startText, {
             fontFamily: 'monospace', fontSize: '18px', color: '#FFF',
         }).setOrigin(0.5);
 
         this.tweens.add({ targets: blink, alpha: 0, duration: 500, yoyo: true, repeat: -1 });
 
-        this.add.text(cx, 420, 'ARROW KEYS / WASD to move     UP / W / SPACE to jump', {
+        const controlsText = touch
+            ? 'ON-SCREEN BUTTONS to move and jump'
+            : 'ARROW KEYS / WASD to move     UP / W / SPACE to jump';
+
+        this.add.text(cx, 420, controlsText, {
             fontFamily: 'monospace', fontSize: '12px', color: '#DDD',
         }).setOrigin(0.5);
 
-        this.input.keyboard.once('keydown', () => this.scene.start('GameScene'));
+        const startGame = () => this.scene.start('GameScene');
+        this.input.keyboard.once('keydown', startGame);
+        if (touch) this.input.once('pointerdown', startGame);
     }
 }
 
@@ -394,6 +440,17 @@ class GameScene extends Phaser.Scene {
             a: 'A', d: 'D', w: 'W', space: 'SPACE'
         });
 
+        // ── touch controls ──
+        this.touchLeft = false;
+        this.touchRight = false;
+        this.touchJump = false;
+        this.touchJumpTriggered = false;
+        this.isTouch = isTouchDevice();
+
+        if (this.isTouch) {
+            this.createTouchControls();
+        }
+
         // ── HUD ──
         const sty = { fontFamily:'monospace', fontSize:'16px', color:'#FFF', align:'center' };
         this.hudScore = this.add.text(20,10,  '', sty).setScrollFactor(0).setDepth(100);
@@ -409,6 +466,47 @@ class GameScene extends Phaser.Scene {
             this.refreshHUD();
             if (this.timeLeft <= 0) this.die();
         }});
+    }
+
+    createTouchControls() {
+        const gW = this.scale.width, gH = this.scale.height;
+        const pad = 16;
+        const btnY = gH - 56;
+
+        // ── Left button ──
+        this.btnLeft = this.add.image(pad + 28, btnY, 'btn-left')
+            .setScrollFactor(0).setDepth(200).setAlpha(0.7).setInteractive();
+
+        // ── Right button ──
+        this.btnRight = this.add.image(pad + 28 + 72, btnY, 'btn-right')
+            .setScrollFactor(0).setDepth(200).setAlpha(0.7).setInteractive();
+
+        // ── Jump button ──
+        this.btnJump = this.add.image(gW - pad - 44, btnY - 8, 'btn-jump')
+            .setScrollFactor(0).setDepth(200).setAlpha(0.7).setInteractive();
+
+        // Use pointer events for multi-touch support
+        const setupButton = (btn, onDown, onUp) => {
+            btn.on('pointerdown', () => { onDown(); btn.setAlpha(1); });
+            btn.on('pointerup', () => { onUp(); btn.setAlpha(0.7); });
+            btn.on('pointerout', () => { onUp(); btn.setAlpha(0.7); });
+        };
+
+        setupButton(this.btnLeft,
+            () => { this.touchLeft = true; },
+            () => { this.touchLeft = false; }
+        );
+        setupButton(this.btnRight,
+            () => { this.touchRight = true; },
+            () => { this.touchRight = false; }
+        );
+        setupButton(this.btnJump,
+            () => { this.touchJump = true; this.touchJumpTriggered = true; },
+            () => { this.touchJump = false; }
+        );
+
+        // Enable multi-touch
+        this.input.addPointer(2);
     }
 
     refreshHUD() {
@@ -517,11 +615,15 @@ class GameScene extends Phaser.Scene {
         if (this.mario.y > LEVEL_H*TILE-16) { this.die(); return; }
 
         const onG = this.mario.body.blocked.down;
-        const L = this.keys.left.isDown  || this.keys.a.isDown;
-        const R = this.keys.right.isDown || this.keys.d.isDown;
+        const L = this.keys.left.isDown  || this.keys.a.isDown  || this.touchLeft;
+        const R = this.keys.right.isDown || this.keys.d.isDown  || this.touchRight;
         const J = Phaser.Input.Keyboard.JustDown(this.keys.up) ||
                   Phaser.Input.Keyboard.JustDown(this.keys.w)  ||
-                  Phaser.Input.Keyboard.JustDown(this.keys.space);
+                  Phaser.Input.Keyboard.JustDown(this.keys.space) ||
+                  this.touchJumpTriggered;
+
+        // consume touch jump trigger (one-shot per press)
+        this.touchJumpTriggered = false;
 
         if (L)      { this.mario.setAccelerationX(-600); this.mario.setFlipX(true);  }
         else if (R) { this.mario.setAccelerationX(600);  this.mario.setFlipX(false); }
@@ -535,9 +637,10 @@ class GameScene extends Phaser.Scene {
 
         if (J && onG) this.mario.setVelocityY(-430);
 
-        // variable jump
-        if (this.keys.up.isUp && this.keys.w.isUp && this.keys.space.isUp &&
-            this.mario.body.velocity.y < -200)
+        // variable jump (keyboard release cuts jump short, touch hold keeps full jump)
+        const jumpHeld = this.keys.up.isDown || this.keys.w.isDown ||
+                         this.keys.space.isDown || this.touchJump;
+        if (!jumpHeld && this.mario.body.velocity.y < -200)
             this.mario.setVelocityY(this.mario.body.velocity.y * 0.6);
 
         // animation
@@ -655,6 +758,9 @@ new Phaser.Game({
     height: 480,
     parent: 'game-container',
     pixelArt: true,
+    input: {
+        activePointers: 3
+    },
     physics: {
         default: 'arcade',
         arcade: { gravity: { y: 800 }, debug: false }
